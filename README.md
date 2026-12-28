@@ -1720,26 +1720,38 @@ cd /opt/nobo-control
 sudo docker compose up -d
 ```
 
-Then export the root certificate:
+Then, on each device, open **`https://nobo.home.arpa/certificate`** — your
+hostname, not the Pi's IP address — and tap **Download the certificate**. The
+browser warns about the connection this one time, because it does not trust the
+certificate yet; accept the warning to reach the page. Caddy answers that page
+and the file behind it, `/nobo-root.crt`, itself, so neither needs a sign-in.
+They serve the root certificate only, which is public by design; its private
+key never leaves the Pi.
 
-```bash
-sudo docker compose exec caddy \
-  cat /data/caddy/pki/authorities/local/root.crt > nobo-root.crt
-```
-
-Copy `nobo-root.crt` to each device and install it:
+Install it:
 
 | Device | How |
 | --- | --- |
-| **Windows** | Double-click → Install Certificate → Local Machine → place in **Trusted Root Certification Authorities** |
-| **macOS** | Double-click → Keychain Access → find it → Get Info → Trust → **Always Trust** |
-| **iPhone / iPad** | AirDrop or email it to yourself → Settings → Profile Downloaded → Install. **Then** Settings → General → About → Certificate Trust Settings → switch it on. That second step is easy to miss and nothing works without it |
-| **Android** | Settings → Security → Encryption & credentials → Install a certificate → **CA certificate** |
+| **Windows** | Double-click the downloaded file → Install Certificate → Local Machine → place in **Trusted Root Certification Authorities** |
+| **macOS** | Double-click the downloaded file → Keychain Access → find it → Get Info → Trust → **Always Trust** |
+| **iPhone / iPad** | Open the page in **Safari** → Download → Allow → Settings → Profile Downloaded → Install. **Then** Settings → General → About → Certificate Trust Settings → switch it on. That second step is easy to miss and nothing works without it |
+| **Android** | Download it, then Settings → Security → Encryption & credentials → Install a certificate → **CA certificate** → choose `nobo-root.crt` |
 | **Linux** | `sudo cp nobo-root.crt /usr/local/share/ca-certificates/ && sudo update-ca-certificates` |
 
 Firefox keeps its own trust store on every platform, so add it there too if you
 use Firefox: Settings → Privacy & Security → Certificates → View Certificates →
 Authorities → Import.
+
+**Or export it over SSH** and copy the file across yourself. Do this for a
+device with no browser, or one that will not let you past the warning — a
+browser that once trusted an *older* root of this Pi remembers the site as
+HTTPS-only and refuses. SSH is also the route that does not rest on trusting
+the network between the device and the Pi:
+
+```bash
+sudo docker compose exec caddy \
+  cat /data/caddy/pki/authorities/local/root.crt > nobo-root.crt
+```
 
 > **Keep the `caddy-data` volume.** The CA lives in it. Delete it and Caddy
 > generates a brand new root, and every device you installed the old one on
