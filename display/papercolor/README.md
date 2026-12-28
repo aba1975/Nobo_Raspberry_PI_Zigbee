@@ -23,12 +23,15 @@ M5Stack's documentation for the PaperColor describes, and try again.
 
 1. On the Pi, under **Settings → Wall Displays**, add a display and copy the
    key. It is shown once.
-2. Fetch the Pi's root certificate (internal CA):
+2. Fetch the Pi's root certificate (internal CA), over SSH:
 
    ```bash
    ssh <pi> 'cd /opt/nobo-control && sudo docker compose exec -T caddy \
      cat /data/caddy/pki/authorities/local/root.crt' > nobo-root.crt
    ```
+
+   or from a computer that already trusts it, by downloading
+   `https://nobo.example.com/nobo-root.crt`.
 
 3. Send everything to the display:
 

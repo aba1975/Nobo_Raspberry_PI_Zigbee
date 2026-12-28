@@ -436,7 +436,8 @@ so it does not die showing a stale "All closed".
 ### HTTPS
 
 The device checks the Pi's certificate. With Caddy's internal CA it needs that
-CA's root, which the Pi already has:
+CA's root, which the Pi already has and offers at
+`https://nobo.example.com/nobo-root.crt`, or over SSH:
 
 ```bash
 sudo docker compose exec caddy cat /data/caddy/pki/authorities/local/root.crt

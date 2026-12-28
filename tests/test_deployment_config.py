@@ -188,6 +188,97 @@ class TestCertificatesSurviveARestart:
         assert any("/etc/caddy/Caddyfile:ro" in m for m in mounts), mounts
 
 
+def _caddy_block(text, opener):
+    """The body of the block that starts with ``opener``, braces balanced."""
+    start = text.index(opener + " {") + len(opener) + 2
+    depth = 1
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
+    raise AssertionError(f"unterminated block: {opener}")
+
+
+def _directives(text):
+    """Caddyfile text without its comment lines, which name root.key on
+    purpose to say why it must never be reachable."""
+    return "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+
+
+class TestTheRootCertificateCanBeDownloaded:
+    """With Caddy's own CA, a new device has to get the root from somewhere.
+
+    The TLS handshake does not carry it — Caddy sends the leaf and the
+    intermediate only — and the application cannot hand it out, because a
+    device that does not trust the certificate cannot sign in. So Caddy
+    answers two exact paths itself, before the proxy.
+
+    The root sits beside ``root.key``, the CA's private key. Anyone holding
+    that can issue a certificate every one of those devices will trust, so
+    the one thing this must never become is a way to read that directory.
+    """
+
+    CA_DIR = "/data/caddy/pki/authorities/local"
+
+    def test_the_file_is_answered_by_caddy_not_the_application(self):
+        block = _caddy_block(CADDYFILE.read_text(encoding="utf-8"), "handle /nobo-root.crt")
+        assert "file_server" in block
+        assert "reverse_proxy" not in block
+
+    def test_only_the_root_certificate_can_come_out(self):
+        """A fixed rewrite target, so nothing in the URL reaches the file
+        system, and no browse, so the directory cannot be listed."""
+        block = _directives(
+            _caddy_block(CADDYFILE.read_text(encoding="utf-8"), "handle /nobo-root.crt")
+        )
+        assert f"root * {self.CA_DIR}" in block
+        rewrite = re.search(r"^\s*rewrite\s+\*\s+(\S+)\s*$", block, re.M)
+        assert rewrite and rewrite.group(1) == "/root.crt", block
+        assert "browse" not in block
+
+    def test_nothing_else_can_serve_from_the_ca(self):
+        directives = _directives(CADDYFILE.read_text(encoding="utf-8"))
+        assert directives.count(self.CA_DIR) == 1
+        assert directives.count("file_server") == 1
+        assert "root.key" not in directives
+        assert "intermediate" not in directives
+
+    def test_the_ca_is_where_compose_puts_it(self, compose):
+        """Caddy keeps its CA under its data volume. Point the root anywhere
+        else and the download is a 404 while the site still works."""
+        mount = next(
+            m for m in compose["services"]["caddy"]["volumes"] if m.startswith("caddy-data:")
+        )
+        target = mount.split(":")[1]
+        block = _caddy_block(CADDYFILE.read_text(encoding="utf-8"), "handle /nobo-root.crt")
+        root = re.search(r"^\s*root\s+\*\s+(\S+)\s*$", block, re.M).group(1)
+        assert root == f"{target}/caddy/pki/authorities/local"
+
+    def test_a_phone_is_told_it_is_a_certificate(self):
+        """Go's own table has no type for .crt, so without this it rests on
+        whatever MIME table the image carries, and nosniff forbids guessing:
+        a phone could show the PEM as text instead of offering to install it."""
+        block = _caddy_block(CADDYFILE.read_text(encoding="utf-8"), "handle /nobo-root.crt")
+        assert "header Content-Type application/x-x509-ca-cert" in block
+
+    def test_the_page_offers_the_file(self):
+        block = _caddy_block(CADDYFILE.read_text(encoding="utf-8"), "handle /certificate")
+        assert "respond <<HTML" in block
+        assert 'href="/nobo-root.crt"' in block
+        assert "reverse_proxy" not in block
+
+    def test_everything_else_still_reaches_the_application(self):
+        """The proxy moved into a catch-all handle. Put a matcher on it and
+        the whole interface disappears behind a blank 200."""
+        text = CADDYFILE.read_text(encoding="utf-8")
+        catch_all = _caddy_block(text, "\thandle")
+        assert "reverse_proxy 127.0.0.1:{$NOBO_PORT:8000}" in catch_all
+        assert len(re.findall(r"^\s*reverse_proxy\b", text, re.M)) == 1
+
+
 class TestTheProxyStartsWithTheRestOfTheStack:
     """A reboot must not leave nothing answering.
 

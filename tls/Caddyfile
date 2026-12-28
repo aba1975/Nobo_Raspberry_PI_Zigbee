@@ -7,8 +7,8 @@
 #
 # The price is that browsers do not know that CA, so you install its root
 # certificate once on each device you use. After that you get a padlock and no
-# warnings. See "HTTPS on Your Own Network" in the README for how to export the
-# root and install it.
+# warnings. A device fetches it from https://<this name>/certificate, which
+# this file serves; see "HTTPS on Your Own Network" in the README.
 #
 # If you would rather have a certificate the whole world already trusts, use
 # Caddyfile.acme instead — same proxy, Let's Encrypt over DNS-01.
@@ -16,7 +16,7 @@
 {
 	# Caddy tries to add its root to the trust store of whatever it is running
 	# on. Inside a container that achieves nothing and just logs a failure, and
-	# the root is exported by hand anyway.
+	# each device fetches the root from /certificate instead.
 	skip_install_trust
 
 	# HTTP/1.1 and HTTP/2 only — no HTTP/3.
@@ -62,12 +62,80 @@
 		-Server
 	}
 
-	# The application. It listens on the loopback address only when TLS is in
-	# use (NOBO_BIND=127.0.0.1), so this proxy is the only way in and the
-	# plain-HTTP port is not reachable from the network.
+	# The root certificate, for a device that does not trust this CA yet.
+	#
+	# Caddy answers these two paths itself, so they need no sign-in: a device
+	# that does not trust the certificate cannot sign in yet either. The first
+	# visit shows the browser's warning once; accept it, install the root, and
+	# that warning is gone for good. The root is public by design - it is what
+	# every device is meant to hold.
+	#
+	# The CA's private key, root.key, sits in the same directory as root.crt
+	# and must never be reachable. So the request is rewritten to one fixed
+	# file name, nothing in the URL ever reaches the file system, and there is
+	# no browse.
+	handle /nobo-root.crt {
+		root * /data/caddy/pki/authorities/local
+		rewrite * /root.crt
+		# The type phones recognise as a certificate to install. Set here
+		# because Go's own table has no type for .crt, so otherwise it rests
+		# on whether the image happens to carry a system MIME table - and
+		# nosniff stops the browser guessing, so a phone would show text.
+		header Content-Type application/x-x509-ca-cert
+		header Cache-Control no-cache
+		file_server
+	}
+
+	# The page a phone is pointed at, with a button for the file above and how
+	# to install it, since nobody has the README to hand at that moment.
+	handle /certificate {
+		header Content-Type "text/html; charset=utf-8"
+		header Cache-Control no-cache
+		respond <<HTML
+			<!doctype html>
+			<html lang="en">
+			<head>
+			<meta charset="utf-8">
+			<meta name="viewport" content="width=device-width, initial-scale=1">
+			<meta name="robots" content="noindex">
+			<title>Install the certificate - Nobø Control</title>
+			<style>
+			body { font: 16px/1.5 -apple-system, system-ui, sans-serif; max-width: 34rem; margin: 0 auto; padding: 1.5rem; color: #222; }
+			h1 { font-size: 1.4rem; }
+			h2 { font-size: 1.05rem; margin: 1.5rem 0 0.25rem; }
+			a.download { display: inline-block; padding: 0.8rem 1.4rem; border-radius: 0.5rem; background: #2563eb; color: #fff; text-decoration: none; font-weight: 600; }
+			p.note { color: #555; font-size: 0.9rem; }
+			</style>
+			</head>
+			<body>
+			<h1>Install this Pi's certificate</h1>
+			<p>Nobø Control issues its own HTTPS certificate. Install this once on each phone, tablet or computer, and the browser stops warning about the connection.</p>
+			<p><a class="download" href="/nobo-root.crt">Download the certificate</a></p>
+			<h2>iPhone and iPad</h2>
+			<p>Open this page in <b>Safari</b>, tap Download, then Allow. Go to Settings, tap <b>Profile Downloaded</b>, then Install. <b>Then</b> Settings, General, About, Certificate Trust Settings, and switch it on. Nothing works without that last step.</p>
+			<h2>Android</h2>
+			<p>Tap Download. Then Settings, Security, Encryption and credentials, Install a certificate, <b>CA certificate</b>, and choose nobo-root.crt. The menu names vary a little between makers.</p>
+			<h2>Mac</h2>
+			<p>Download it and double-click it. In Keychain Access open <b>Caddy Local Authority</b>, then Trust, and choose <b>Always Trust</b>.</p>
+			<h2>Windows</h2>
+			<p>Download it and double-click it. Install Certificate, Local Machine, then place it in <b>Trusted Root Certification Authorities</b>.</p>
+			<h2>Firefox</h2>
+			<p>Firefox keeps its own list on every platform. Settings, Privacy and Security, Certificates, View Certificates, Authorities, Import.</p>
+			<p>Then close the browser and open <a href="/">Nobø Control</a> again. The warning should be gone.</p>
+			<p class="note">This is the certificate authority's public certificate, which every device is meant to hold. Its private key never leaves the Pi.</p>
+			</body>
+			</html>
+			HTML 200
+	}
+
+	# The application, for everything else. It listens on the loopback address
+	# only when TLS is in use (NOBO_BIND=127.0.0.1), so this proxy is the only
+	# way in and the plain-HTTP port is not reachable from the network.
 	#
 	# Caddy upgrades WebSocket connections through reverse_proxy automatically,
 	# which /ws needs for live updates, and sets X-Forwarded-Proto, which is
 	# what makes the application mark its session cookie Secure.
-	reverse_proxy 127.0.0.1:{$NOBO_PORT:8000}
+	handle {
+		reverse_proxy 127.0.0.1:{$NOBO_PORT:8000}
+	}
 }
